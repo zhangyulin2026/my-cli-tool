@@ -1,77 +1,86 @@
 # my-cli-tool
 
-一个最简单的 Python CLI 入门骨架，clone 下来装好就能跑。
+一个气象雷达工具 CLI：CINRAD 基数据解码 → CR/ET/VIL 派生产品 → PPI 出图 → netCDF 输出。
+
+v0.2.0 起内置 PyCINRAD 的核心产品算法（纯 numpy 实现，无需安装气象专业库即可算产品）。
 
 ## 项目结构
 
 ```
 my-cli-tool/
-├── pyproject.toml              # 项目配置（依赖、命令入口都在这里）
+├── pyproject.toml
 ├── src/
 │   └── my_cli_tool/
-│       ├── __init__.py         # 包信息（版本号）
-│       └── __main__.py         # 命令行入口（argparse 示例）
+│       ├── __init__.py          # 版本号
+│       ├── __main__.py          # 命令行入口
+│       └── radar/               # 雷达工具
+│           ├── cli.py           #   子命令实现
+│           ├── algorithms.py    #   CR/ET/VIL 算法（移植 PyCINRAD，纯 numpy）
+│           ├── volume.py        #   体扫数据模型 + 合成数据生成器
+│           ├── io.py            #   CINRAD 解码（可选 cinrad）+ netCDF 读写
+│           └── plot.py          #   PPI 极坐标绘图（纯 matplotlib）
 ├── .gitignore
 └── LICENSE
 ```
 
-## 快速开始
-
-### 1. 克隆到本地
+## 安装
 
 ```bash
 git clone https://github.com/zhangyulin2026/my-cli-tool.git
 cd my-cli-tool
-```
-
-### 2.（可选）建个虚拟环境
-
-```bash
 python -m venv .venv
-# Windows
+# Windows:
 .venv\Scripts\activate
-# macOS / Linux
-source .venv/bin/activate
-```
-
-### 3. 以「可编辑模式」安装
-
-```bash
 pip install -e .
 ```
 
-这一步会读 `pyproject.toml`，把 `my-cli-tool` 这个命令注册到你的系统里。
+基础依赖：`numpy / xarray / netCDF4 / matplotlib`。
 
-### 4. 跑起来
+**可选**：要读取真实 CINRAD 原始基数据时，再装 `pip install cinrad`（PyCINRAD）。不装也能用 `demo` 合成数据跑通全流程。
 
-```bash
-# 直接敲命令
-my-cli-tool
-# 输出：你好，世界！这是 my-cli-tool 👋
-
-# 带参数
-my-cli-tool --name 豆豆
-# 输出：你好，豆豆！这是 my-cli-tool 👋
-
-# 看帮助
-my-cli-tool --help
-
-# 看版本
-my-cli-tool --version
-```
-
-不想安装也能跑：
+## 快速上手：零数据体验完整流程
 
 ```bash
-python -m my_cli_tool
+# 生成合成体扫，跑通 解码→产品→出图→netCDF 全链路
+my-cli-tool radar pipeline demo --outdir out/
+
+# 输出：
+#   out/radar_products.nc   含 REF/CR/ET/VIL 的 netCDF
+#   out/ppi_CR.png          组合反射率 PPI
+#   out/ppi_ET.png          回波顶高 PPI
+#   out/ppi_VIL.png         液态水含量 PPI
 ```
 
-## 接下来可以学什么
+## 命令一览
 
-- 改 `src/my_cli_tool/__main__.py`，加新的命令行参数
-- 在 `pyproject.toml` 的 `dependencies` 里加第三方库（比如 `click`、`rich`）
-- 拆分子命令（`my-cli-tool add ...` / `my-cli-tool list ...`）
-- 加测试：新建 `tests/` 目录，用 `pytest`
+```bash
+my-cli-tool radar info demo                    # 查看体扫概况
+my-cli-tool radar products demo -o prod.nc     # 计算 CR/ET/VIL 存 netCDF
+my-cli-tool radar ppi demo --product CR -o p.png --max-range 200
+my-cli-tool radar pipeline demo --outdir out/  # 一条龙
+
+# 处理真实雷达文件（需 cinrad）
+my-cli-tool radar info /path/Z_RADR1_I_....
+my-cli-tool radar pipeline /path/radar.bin --outdir out/
+
+# 回读 netCDF 再出图
+my-cli-tool radar info out/radar_products.nc
+my-cli-tool radar ppi out/radar_products.nc --product VIL -o vil.png
+```
+
+`source` 参数三选一：`demo`（合成数据）｜雷达基数据文件路径｜`*.nc` 文件。
+
+## 关于算法
+
+CR / ET / VIL 移植自 [PyCINRAD](https://github.com/CyanideCN/PyCINRAD)（GPL-3.0），去掉了 metpy/cartopy 依赖，便于在无气象专业库的机器上计算与核对：
+
+- **CR**：各仰角反射率逐径向取最大值
+- **ET**：反射率 ≥ 阈值（默认 18 dBZ）的最高回波高度
+- **VIL**：`Σ 3.44e-6 · Z^(4/7) · Δh`（Z = 10^(dBZ/10)），阈值以上累加
+
+算法出处：肖艳姣, 马中元, 李中华. 改进的雷达回波顶高、垂直积分液态水含量及其密度算法[J]. 暴雨灾害, 2009, 28(3):20-24.
+
+> 注：核心算法移植自 GPL 项目，**若用于闭源商业用途请自行评估许可证兼容性**；科研与内部使用无碍。
 
 ## License
 

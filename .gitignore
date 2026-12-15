@@ -64,3 +64,6 @@ Thumbs.db
 
 # Project specific
 *.log
+out/
+*.nc
+*.png

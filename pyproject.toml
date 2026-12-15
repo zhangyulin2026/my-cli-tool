@@ -4,15 +4,20 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "my-cli-tool"
-version = "0.1.0"
+version = "0.2.0"
 authors = [
   { name = "zhangyulin2026", email = "20517965@qq.com" }
 ]
-description = "一个最简单的 Python CLI 入门示例"
+description = "气象雷达工具 CLI：CINRAD 解码、CR/ET/VIL 产品、PPI 出图、netCDF 输出"
 readme = "README.md"
 license = { file = "LICENSE" }
-requires-python = ">=3.8"
-dependencies = []
+requires-python = ">=3.9"
+dependencies = [
+  "numpy>=1.20",
+  "xarray>=0.20",
+  "netCDF4>=1.6",
+  "matplotlib>=3.5",
+]
 
 # 安装后会在命令行生成一个同名命令
 [project.scripts]

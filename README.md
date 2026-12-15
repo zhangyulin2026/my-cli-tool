@@ -66,6 +66,10 @@ my-cli-tool radar pipeline /path/radar.bin --outdir out/
 # 回读 netCDF 再出图
 my-cli-tool radar info out/radar_products.nc
 my-cli-tool radar ppi out/radar_products.nc --product VIL -o vil.png
+
+# 预报 vs 实况 多阈值评分（合成配对 demo）
+my-cli-tool radar eval demo:predict demo --field CR
+my-cli-tool radar eval demo:predict demo --field CR --thresholds 18 30 45 60
 ```
 
 `source` 参数三选一：`demo`（合成数据）｜雷达基数据文件路径｜`*.nc` 文件。
@@ -83,6 +87,34 @@ CR / ET / VIL 移植自 [PyCINRAD](https://github.com/CyanideCN/PyCINRAD)（GPL-
 算法出处：肖艳姣, 马中元, 李中华. 改进的雷达回波顶高、垂直积分液态水含量及其密度算法[J]. 暴雨灾害, 2009, 28(3):20-24.
 
 > 注：核心算法移植自 GPL 项目，**若用于闭源商业用途请自行评估许可证兼容性**；科研与内部使用无碍。
+
+## 预报评分（radar eval）
+
+预警检验工具：把预报场与实况场按阈值二分类，输出业务常用指标。纯 numpy，零 GPU 依赖。
+
+```bash
+# 合成配对：demo:predict 是叠加了位移+衰减的"预报"，demo 是"实况"真值
+my-cli-tool radar eval demo:predict demo --field CR --thresholds 18 30 45 60
+
+# 真实场景：两个 netCDF（各自含 CR/ET/VIL 产品），逐格点评分
+my-cli-tool radar eval 预报.nc 实况.nc --field CR --thresholds 18 30 45 60
+```
+
+输出示例（合成配对）：
+```
+阈值   命中  漏报  空报  正确   CSI    POD    FAR    HSS    BIAS
+  18  3805  1616   614  37165   0.63   0.70   0.14   0.74   0.82
+  30   506   630   335  41729   0.34   0.45   0.40   0.50   0.74
+```
+
+指标含义：
+- **CSI / TS** = H/(H+M+F)：临界成功指数，综合漏报与空报，主指标
+- **POD** = H/(H+M)：命中率（占实况的比例）
+- **FAR** = F/(H+F)：虚警率（占预报的比例）
+- **HSS**：相对随机预报的技巧评分，0 为无技巧、1 为完美
+- **BIAS** = (H+F)/(H+M)：>1 空报偏多，<1 漏报偏多
+
+约定：预报与实况须同一网格；NaN/缺测自动剔除；某阈值无事件时指标记为 N/A。`ET` 场阈值单位是米（如 3000 6000 9000）。`tests/test_evaluate.py` 固化了 6 项数值正确性测试。
 
 ## License
 

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "my-cli-tool"
-version = "0.2.0"
+version = "0.3.0"
 authors = [
   { name = "zhangyulin2026", email = "20517965@qq.com" }
 ]

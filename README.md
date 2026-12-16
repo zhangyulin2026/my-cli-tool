@@ -70,6 +70,11 @@ my-cli-tool radar ppi out/radar_products.nc --product VIL -o vil.png
 # 预报 vs 实况 多阈值评分（合成配对 demo）
 my-cli-tool radar eval demo:predict demo --field CR
 my-cli-tool radar eval demo:predict demo --field CR --thresholds 18 30 45 60
+
+# ConvLSTM 回波外推（纯 numpy/CPU，一条龙：训练+外推+评分）
+my-cli-tool radar nowcast demo --outdir out/nowcast/
+my-cli-tool radar nowcast train --epochs 40 --outdir out/nowcast/   # 只训练存模型
+my-cli-tool radar nowcast predict --model out/nowcast/nowcast_model.npz --future 20
 ```
 
 `source` 参数三选一：`demo`（合成数据）｜雷达基数据文件路径｜`*.nc` 文件。
@@ -115,6 +120,26 @@ my-cli-tool radar eval 预报.nc 实况.nc --field CR --thresholds 18 30 45 60
 - **BIAS** = (H+F)/(H+M)：>1 空报偏多，<1 漏报偏多
 
 约定：预报与实况须同一网格；NaN/缺测自动剔除；某阈值无事件时指标记为 N/A。`ET` 场阈值单位是米（如 3000 6000 9000）。`tests/test_evaluate.py` 固化了 6 项数值正确性测试。
+
+## 轻量回波外推（radar nowcast）
+
+CPU 可跑的 ConvLSTM 外推器——**纯 numpy 实现**（无需 torch/CUDA），5 帧输入滚动外推 N 帧。这是 STC-GS 三层落地路径里的第二层：用轻量模型在格点场上做外推，替代需要 4 卡训练的高斯表示方案。
+
+```bash
+# 一条龙：合成风暴序列 → 训练 → 滚动外推 20 帧 → 评分（含 persistence 对照）
+my-cli-tool radar nowcast demo --outdir out/nowcast/
+
+# 分步：先训练，再加载模型外推
+my-cli-tool radar nowcast train --n-seq 12 --frames 25 --grid 32 --hidden 8 --epochs 40
+my-cli-tool radar nowcast predict --model out/nowcast/nowcast_model.npz --future 20
+```
+
+实现要点：
+- **ConvLSTM 单胞**：卷积门控 i/f/o/g + BPTT + Adam，全部 numpy。训练前自动做**数值梯度检查**（相对误差 < 1e-3 才放行），`tests/test_nowcast.py` 固化了梯度正确性。
+- **残差学习**：预测"相对最后一帧的变化量"而非绝对场，避免自回归时回波被抹成 0；配 `residual_gate`（默认 0.03）抑制微小残差累积导致的场扩散。
+- **诚实的性能判断**：内置 persistence（持续法）baseline 对照。合成平移风暴上 CSI@18dBZ 模型约 0.23 vs 持续法 0.21——**仅略优**。这与领域常识一致（回波外推超过 30 分钟技巧骤降），不要把 demo 分数当成能上业务的能力。
+
+> 这是方法验证与框架搭建，不是可业务部署的预报模型。真正落地需真实格点场训练数据 + 雷电个例校验；训练入口已备好，替换 `synthesize_sequence` 为真实 netCDF 序列即可。
 
 ## License
 

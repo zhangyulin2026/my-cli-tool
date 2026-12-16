@@ -15,6 +15,12 @@ from .algorithms import (
 )
 from .evaluate import format_score_table, score_multiple
 from .io import decode_radar_file, load_netcdf, save_netcdf
+from .nowcast import (
+    ConvLSTMForecaster,
+    dbz_to_norm,
+    norm_to_dbz,
+    synthesize_sequence,
+)
 from .plot import plot_ppi
 from .volume import VolumeScan, synthesize_volume
 
@@ -209,6 +215,109 @@ def cmd_eval(args: argparse.Namespace) -> int:
     return 0
 
 
+def _build_sequences(n_seq: int, n_frames: int, size: int, seed: int) -> np.ndarray:
+    """生成归一化训练序列 (N,T,size,size)。"""
+    seqs = []
+    for i in range(n_seq):
+        dbz = synthesize_sequence(
+            n_frames=n_frames, size=size, n_cells=2, seed=seed + i * 100
+        )
+        seqs.append(dbz_to_norm(dbz))
+    return np.stack(seqs, axis=0)
+
+
+def cmd_nowcast(args: argparse.Namespace) -> int:
+    """ConvLSTM 回波外推：train / predict / demo。"""
+    import time
+    from netCDF4 import Dataset
+
+    action = args.nowcast_action
+    seq_in = args.seq_in
+    outdir = Path(args.outdir)
+    outdir.mkdir(parents=True, exist_ok=True)
+
+    # ---- train / demo 共用：训练 ---- #
+    if action in ("train", "demo"):
+        print(f"[1/3] 生成合成风暴序列：{args.n_seq} 条 × {args.frames} 帧 × {args.grid}×{args.grid}")
+        seqs = _build_sequences(args.n_seq, args.frames, args.grid, args.seed)
+        model = ConvLSTMForecaster(
+            seq_in=seq_in, hidden=args.hidden, kernel=3, lr=args.lr, seed=args.seed
+        )
+        # 梯度检查只在大模型训练前做一次（小样本，0.7s 量级）
+        if args.grad_check:
+            errs = model.gradient_check(seqs[0, : seq_in + 1, :8, :8])
+            worst = max(errs.values())
+            print(f"      梯度检查（应<1e-3）: " + ", ".join(f"{k}={v:.1e}" for k, v in errs.items()))
+            if worst >= 1e-3:
+                raise RuntimeError(f"BPTT 梯度检查失败（最大相对误差 {worst:.2e}）")
+        print(f"[2/3] 训练 ConvLSTM（hidden={args.hidden}, {args.epochs} epochs, CPU）...")
+        t0 = time.time()
+        losses = model.fit(seqs, epochs=args.epochs, batch_size=args.batch, verbose=True)
+        model_path = outdir / "nowcast_model.npz"
+        model.save(str(model_path))
+        print(f"      训练完成 {time.time()-t0:.1f}s，loss {losses[0]:.5f} → {losses[-1]:.5f} "
+              f"（下降 {(1-losses[-1]/losses[0])*100:.0f}%），模型→{model_path}")
+    else:
+        model_path = Path(args.model)
+        if not model_path.exists():
+            raise FileNotFoundError(f"模型不存在：{model_path}，请先运行 train 或 demo")
+        model = ConvLSTMForecaster.load(str(model_path))
+        print(f"加载模型：{model_path}（seq_in={model.seq_in}, hidden={model.hidden}）")
+
+    # ---- predict / demo 共用：滚动外推 + 评分 ---- #
+    if action in ("predict", "demo"):
+        # 取一条独立序列做外推：前 seq_in 帧为实况种子，后 n_future 帧为真值
+        truth_dbz = synthesize_sequence(
+            n_frames=seq_in + args.future, size=args.grid, n_cells=2, seed=args.seed + 9999
+        )
+        seed_norm = dbz_to_norm(truth_dbz[:seq_in])
+        truth_future = truth_dbz[seq_in:]  # dBZ
+
+        t0 = time.time()
+        pred_norm = model.roll_out(seed_norm, args.future)
+        pred_dbz = norm_to_dbz(pred_norm)
+        print(f"[3/3] 自回归外推 {args.future} 帧耗时 {time.time()-t0:.2f}s "
+              f"→ {pred_dbz.shape}")
+
+        # 存 netCDF
+        nc_path = outdir / "nowcast_output.nc"
+        with Dataset(str(nc_path), "w") as ds:
+            ds.createDimension("time", args.future)
+            ds.createDimension("y", args.grid)
+            ds.createDimension("x", args.grid)
+            pv = ds.createVariable("pred_CR", "f4", ("time", "y", "x"))
+            pv[:] = pred_dbz
+            pv.units = "dBZ"
+            ov = ds.createVariable("obs_CR", "f4", ("time", "y", "x"))
+            ov[:] = truth_future
+            ov.units = "dBZ"
+            ds.description = "ConvLSTM 回波外推（合成数据）；pred=外推, obs=真值"
+        print(f"      外推场→{nc_path}")
+
+        # 评分（展平所有时刻的格点）
+        thresholds = args.thresholds or list(DEFAULT_THRESHOLDS)
+        scores = score_multiple(pred_dbz.ravel(), truth_future.ravel(), thresholds)
+        print()
+        print("=== ConvLSTM 外推评分（预测 vs 真值，全时段汇总）===")
+        print(format_score_table(scores))
+
+        # persistence baseline（持续法）：拿最后一个输入帧直接外推，做对照
+        persist = np.repeat(truth_dbz[seq_in - 1 : seq_in], args.future, axis=0)
+        p_scores = score_multiple(persist.ravel(), truth_future.ravel(), thresholds)
+        print()
+        print("=== 对照：Persistence 持续法（baseline）===")
+        print(format_score_table(p_scores))
+        print()
+        base_csi = next((s.csi for s in p_scores if s.threshold == 18.0), None)
+        mdl_csi = next((s.csi for s in scores if s.threshold == 18.0), None)
+        if base_csi is not None and mdl_csi is not None and np.isfinite(base_csi) and np.isfinite(mdl_csi):
+            verdict = "优于" if mdl_csi > base_csi else ("持平" if np.isclose(mdl_csi, base_csi) else "未超过")
+            print(f"判断（CSI@18dBZ）：模型 {mdl_csi:.3f} {verdict} 持续法 {base_csi:.3f}")
+        print("说明：纯 numpy ConvLSTM 在合成平移风暴上的验证。回波外推远距离技巧本就"
+              "骤降，模型仅略优于持续法是符合领域常识的诚实结果；非真实雷暴个例检验。")
+    return 0
+
+
 def register(subparsers: argparse._SubParsersAction) -> None:
     """注册 radar 子命令及其选项。"""
     radar = subparsers.add_parser(
@@ -276,3 +385,30 @@ def register(subparsers: argparse._SubParsersAction) -> None:
     p_eval.add_argument("--threshold", type=float, default=18.0, help="计算产品时的回波阈值 dBZ")
     p_eval.add_argument("-v", "--verbose", action="store_true", help="显示详细过程")
     p_eval.set_defaults(func=cmd_eval)
+
+    # 轻量外推：纯 numpy ConvLSTM（CPU 可跑）
+    p_now = radar_sub.add_parser(
+        "nowcast",
+        help="ConvLSTM 回波外推（纯 numpy/CPU）：train / predict / demo",
+        description="5 帧输入滚动外推 N 帧；合成风暴序列训练，接 radar eval 评分",
+    )
+    p_now.add_argument(
+        "nowcast_action", choices=["train", "predict", "demo"],
+        help="train=训练存模型；predict=加载模型外推；demo=训练+外推一条龙",
+    )
+    p_now.add_argument("--model", default="nowcast_model.npz", help="模型路径（predict 用）")
+    p_now.add_argument("--outdir", default="nowcast_out", help="输出目录")
+    p_now.add_argument("--seq-in", type=int, default=5, help="输入帧数（默认 5）")
+    p_now.add_argument("--future", type=int, default=20, help="外推帧数（默认 20）")
+    p_now.add_argument("--n-seq", type=int, default=12, help="训练序列条数（默认 12）")
+    p_now.add_argument("--frames", type=int, default=25, help="每条序列帧数（默认 25）")
+    p_now.add_argument("--grid", type=int, default=32, help="格点尺寸（默认 32）")
+    p_now.add_argument("--hidden", type=int, default=8, help="ConvLSTM 隐通道（默认 8）")
+    p_now.add_argument("--epochs", type=int, default=40, help="训练轮数（默认 40）")
+    p_now.add_argument("--batch", type=int, default=16, help="批大小（默认 16）")
+    p_now.add_argument("--lr", type=float, default=0.01, help="学习率（默认 0.01）")
+    p_now.add_argument("--seed", type=int, default=0, help="随机种子（默认 0）")
+    p_now.add_argument("--thresholds", type=float, nargs="+", help="评分阈值（默认 18/30/45/60）")
+    p_now.add_argument("--no-grad-check", dest="grad_check", action="store_false",
+                       default=True, help="跳过训练前的数值梯度检查（默认执行）")
+    p_now.set_defaults(func=cmd_nowcast)

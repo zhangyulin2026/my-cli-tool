@@ -9,6 +9,7 @@ PPI 可视化到 netCDF 输出的一整套工具。
 
 from .algorithms import composite_reflectivity, echo_top, vertically_integrated_liquid
 from .evaluate import Score, score_multiple, score_threshold
+from .nowcast import ConvLSTMForecaster, synthesize_sequence
 from .volume import VolumeScan
 
 __all__ = [
@@ -19,4 +20,6 @@ __all__ = [
     "Score",
     "score_threshold",
     "score_multiple",
+    "ConvLSTMForecaster",
+    "synthesize_sequence",
 ]

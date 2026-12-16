@@ -139,7 +139,16 @@ my-cli-tool radar nowcast predict --model out/nowcast/nowcast_model.npz --future
 - **残差学习**：预测"相对最后一帧的变化量"而非绝对场，避免自回归时回波被抹成 0；配 `residual_gate`（默认 0.03）抑制微小残差累积导致的场扩散。
 - **诚实的性能判断**：内置 persistence（持续法）baseline 对照。合成平移风暴上 CSI@18dBZ 模型约 0.23 vs 持续法 0.21——**仅略优**。这与领域常识一致（回波外推超过 30 分钟技巧骤降），不要把 demo 分数当成能上业务的能力。
 
-> 这是方法验证与框架搭建，不是可业务部署的预报模型。真正落地需真实格点场训练数据 + 雷电个例校验；训练入口已备好，替换 `synthesize_sequence` 为真实 netCDF 序列即可。
+> 这是方法验证与框架搭建，不是可业务部署的预报模型。真正落地需真实格点场训练数据 + 雷电个例校验。
+>
+> **接真实数据看这里**：[docs/真实数据接入接口约定.md](docs/真实数据接入接口约定.md)。
+> 适配层 `my_cli_tool.radar.datafeed` 已把「极坐标 products.nc → 直角格点 → 归一化 → `(N,T,H,W)` 序列 → 契约校验」封装好并实测跑通，最短路径：
+>
+> ```python
+> from my_cli_tool.radar.datafeed import sequences_from_product_ncs
+> seqs = sequences_from_product_ncs(sorted_nc_paths, size=32)  # 按时间排序传入
+> model.fit(seqs, epochs=40)   # 直接喂，不用改 CLI
+> ```
 
 ## License
 

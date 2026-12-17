@@ -67,3 +67,7 @@ Thumbs.db
 out/
 *.nc
 *.png
+
+# Radar raw base data（原始基数据可能含业务数据，不提交公共仓库）
+Z_RADR*
+*.bin

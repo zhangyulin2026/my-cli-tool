@@ -18,7 +18,13 @@ my-cli-tool/
 │           ├── algorithms.py    #   CR/ET/VIL 算法（移植 PyCINRAD，纯 numpy）
 │           ├── volume.py        #   体扫数据模型 + 合成数据生成器
 │           ├── io.py            #   CINRAD 解码（可选 cinrad）+ netCDF 读写
-│           └── plot.py          #   PPI 极坐标绘图（纯 matplotlib）
+│           ├── plot.py          #   PPI 极坐标绘图（纯 matplotlib）
+│           ├── evaluate.py      #   预报 vs 实况 评分（CSI/POD/FAR/HSS）
+│           ├── nowcast.py       #   ConvLSTM 回波外推（纯 numpy）
+│           └── datafeed.py      #   真实数据接入：极坐标产品 → 格点序列
+├── tests/                       # pytest 测试（5 个文件）
+├── docs/                        # 文档
+│   └── 真实数据接入接口约定.md
 ├── .gitignore
 └── LICENSE
 ```
@@ -149,6 +155,17 @@ my-cli-tool radar nowcast predict --model out/nowcast/nowcast_model.npz --future
 > seqs = sequences_from_product_ncs(sorted_nc_paths, size=32)  # 按时间排序传入
 > model.fit(seqs, epochs=40)   # 直接喂，不用改 CLI
 > ```
+
+## 开发与测试
+
+先按「安装」一节完成 `pip install -e .`，再装测试依赖并运行：
+
+```bash
+pip install pytest
+python -m pytest -q
+```
+
+`tests/test_decode.py` 需要可选的 `cinrad`，未安装时自动跳过；`tests/test_datafeed.py` 里依赖真实 `products.nc` 的用例在文件缺失时也会跳过。
 
 ## License
 

@@ -85,6 +85,8 @@ my-cli-tool radar nowcast predict --model out/nowcast/nowcast_model.npz --future
 
 `source` 参数三选一：`demo`（合成数据）｜雷达基数据文件路径｜`*.nc` 文件。
 
+> **数据提醒**：雷达原始基数据（如 `Z_RADR*`、`*.bin`）和输出目录 `out/` 已在 `.gitignore` 中忽略。本仓库是公开的，不要提交业务数据或大文件。
+
 > **真实数据解码已验证**：用符合 CINRAD SA(SAB) 二进制规范构建的体扫文件，经 PyCINRAD 的 `CinradReader` 真实解码后，`info / products / ppi / pipeline` 全链路跑通（3 反射率层 × 230 距离库 × 360 方位，仰角 0.5/2.5/4.5°）。解码路径覆盖了老格式属性名、距离 km→m、方位角/仰角单位、REF 转置等兼容性处理，`tests/test_decode.py` 已固化为回归测试。新标准格式（`StandardData`）同理兼容。
 
 ## 关于算法
